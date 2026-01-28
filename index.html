@@ -1,0 +1,459 @@
+const firebaseConfig = {
+  apiKey: "AIzaSyB_yWPHQKmqpOlm9-S0Ga7u8I2CJuuZGzA",
+  authDomain: "casino-game-2cf12.firebaseapp.com",
+  databaseURL: "https://casino-game-2cf12-default-rtdb.firebaseio.com",
+  projectId: "casino-game-2cf12",
+  storageBucket: "casino-game-2cf12.firebasestorage.app",
+  messagingSenderId: "697305039287",
+  appId: "1:697305039287:web:e6b28451197afecc3d6832",
+  measurementId: "G-Y43VJS41HE"
+};
+
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Multiplayer Blackjack PvP</title>
+    <style>
+        /* --- 基本設定 --- */
+        :root { --table-green: #35654d; --felt-texture: #2b503d; --gold: #ffd700; --card-w: 60px; --card-h: 84px; }
+        body { margin: 0; background: #111; color: white; font-family: 'Segoe UI', sans-serif; overflow: hidden; height: 100vh; display: flex; flex-direction: column; }
+        
+        /* --- ログイン画面 --- */
+        #login-screen { position: fixed; top: 0; left: 0; width: 100%; height: 100%; background: #222; z-index: 999; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 15px; }
+        input { padding: 12px; font-size: 16px; border-radius: 4px; border: 1px solid #555; background: #333; color: white; text-align: center; }
+        .btn { padding: 12px 24px; font-size: 16px; font-weight: bold; border: none; border-radius: 4px; cursor: pointer; background: var(--gold); color: #000; transition: 0.2s; }
+        .btn:active { transform: scale(0.95); }
+        .btn-blue { background: #3b82f6; color: white; }
+
+        /* --- カジノテーブル (メイン画面) --- */
+        #game-table { flex: 1; background: radial-gradient(circle, var(--table-green), var(--felt-texture)); position: relative; display: flex; flex-direction: column; padding: 10px; box-sizing: border-box; }
+        
+        /* ディーラーエリア (上部) */
+        .dealer-area { height: 140px; border-bottom: 2px solid rgba(255,255,255,0.1); display: flex; flex-direction: column; align-items: center; justify-content: center; }
+        .dealer-cards { display: flex; gap: 10px; margin-top: 10px; min-height: var(--card-h); }
+
+        /* プレイヤーエリア (中央〜下部) */
+        .players-area { flex: 1; display: flex; flex-wrap: wrap; justify-content: center; align-content: center; gap: 20px; overflow-y: auto; padding-bottom: 80px; }
+        
+        /* 個別のプレイヤー席 */
+        .seat { background: rgba(0,0,0,0.3); padding: 10px; border-radius: 10px; text-align: center; min-width: 120px; position: relative; border: 2px solid transparent; transition: 0.3s; }
+        .seat.me { border-color: var(--gold); background: rgba(0,0,0,0.5); }
+        .seat.active { box-shadow: 0 0 15px var(--gold); }
+        .player-info { font-size: 0.9em; margin-bottom: 5px; }
+        .player-chips { color: var(--gold); font-weight: bold; }
+        .hand { display: flex; justify-content: center; gap: -30px; margin: 5px 0; height: var(--card-h); }
+        
+        /* カードデザイン */
+        .card { width: var(--card-w); height: var(--card-h); background: white; color: black; border-radius: 6px; display: flex; flex-direction: column; align-items: center; justify-content: center; font-weight: bold; font-size: 1.2em; box-shadow: 2px 2px 5px rgba(0,0,0,0.3); position: relative; margin-right: -20px; transition: transform 0.3s; }
+        .card:hover { transform: translateY(-10px); z-index: 10; }
+        .card.red { color: #d00; }
+        .card.back { background: linear-gradient(135deg, #a00 25%, #800 25%, #800 50%, #a00 50%, #a00 75%, #800 75%, #800 100%); background-size: 10px 10px; border: 2px solid white; color: transparent; }
+
+        /* --- 操作パネル (最下部固定) --- */
+        #controls { position: fixed; bottom: 0; left: 0; width: 100%; background: rgba(0,0,0,0.9); padding: 15px; display: flex; justify-content: center; gap: 10px; box-shadow: 0 -4px 10px rgba(0,0,0,0.5); z-index: 100; }
+        .status-msg { position: absolute; top: -40px; width: 100%; text-align: center; font-size: 1.2em; font-weight: bold; text-shadow: 0 2px 4px #000; pointer-events: none; }
+        
+        .chip-btn { width: 50px; height: 50px; border-radius: 50%; border: 2px dashed #fff; background: var(--table-green); color: #fff; font-weight: bold; cursor: pointer; display: flex; align-items: center; justify-content: center; }
+        .chip-btn:hover { background: var(--gold); color: #000; border-style: solid; }
+
+        /* Utility */
+        .hidden { display: none !important; }
+        .result-badge { position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%) rotate(-15deg); font-size: 2em; font-weight: 900; -webkit-text-stroke: 1px white; z-index: 20; text-shadow: 2px 2px 0 #000; }
+        .win { color: #2ecc71; } .lose { color: #e74c3c; } .bust { color: #95a5a6; }
+    </style>
+</head>
+<body>
+
+<div id="login-screen">
+    <h1 style="color:var(--gold); margin-bottom:0;">♠️ BLACKJACK PVP</h1>
+    <p>友達とリアルタイム対戦</p>
+    <input type="text" id="username" placeholder="名前 (例: Tanaka)" maxlength="8">
+    <div style="display:flex; gap:10px;">
+        <button class="btn" onclick="createRoom()">部屋を作る</button>
+        <input type="text" id="room-code-input" placeholder="部屋コード" style="width:80px; text-transform:uppercase;">
+        <button class="btn btn-blue" onclick="joinRoom()">参加</button>
+    </div>
+</div>
+
+<div id="game-table" class="hidden">
+    <div style="position:absolute; top:10px; left:10px; font-size:0.8em; opacity:0.7;">
+        Room: <span id="room-id-disp" style="color:var(--gold); font-weight:bold;"></span>
+    </div>
+
+    <div class="dealer-area">
+        <div style="font-size:0.9em; margin-bottom:5px;">DEALER</div>
+        <div class="dealer-cards" id="dealer-cards">
+            </div>
+        <div id="dealer-score" style="margin-top:5px; font-size:0.8em;"></div>
+    </div>
+
+    <div class="players-area" id="players-list">
+        </div>
+
+    <div id="controls">
+        <div id="status-text" class="status-msg">ベットしてください</div>
+        
+        <div id="bet-controls" class="hidden" style="display:flex; gap:15px; align-items:center;">
+            <div class="chip-btn" onclick="placeBet(10)">10</div>
+            <div class="chip-btn" onclick="placeBet(50)">50</div>
+            <div class="chip-btn" onclick="placeBet(100)">100</div>
+            <button id="deal-btn" class="btn hidden" onclick="startGame()">DEAL (開始)</button>
+        </div>
+
+        <div id="action-controls" class="hidden">
+            <button class="btn btn-blue" onclick="playerAction('hit')">HIT (もう1枚)</button>
+            <button class="btn" style="background:#e74c3c; color:white;" onclick="playerAction('stand')">STAND (勝負)</button>
+        </div>
+        
+        <div id="reset-controls" class="hidden">
+            <button class="btn" onclick="resetGame()">次のゲームへ</button>
+        </div>
+    </div>
+</div>
+
+<script type="module">
+    import { initializeApp } from "https://www.gstatic.com/firebasejs/9.22.0/firebase-app.js";
+    import { getDatabase, ref, set, onValue, update, onDisconnect, remove } from "https://www.gstatic.com/firebasejs/9.22.0/firebase-database.js";
+
+    // ▼▼▼ 設定書き換えエリア ▼▼▼
+  const firebaseConfig = {
+  apiKey: "AIzaSyB_yWPHQKmqpOlm9-S0Ga7u8I2CJuuZGzA",
+  authDomain: "casino-game-2cf12.firebaseapp.com",
+  databaseURL: "https://casino-game-2cf12-default-rtdb.firebaseio.com",
+  projectId: "casino-game-2cf12",
+  storageBucket: "casino-game-2cf12.firebasestorage.app",
+  messagingSenderId: "697305039287",
+  appId: "1:697305039287:web:e6b28451197afecc3d6832",
+  measurementId: "G-Y43VJS41HE"
+};
+    // ▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲
+
+    const app = initializeApp(firebaseConfig);
+    const db = getDatabase(app);
+
+    // State Variables
+    let myId = localStorage.getItem('bj_uid') || Math.random().toString(36).substr(2, 9);
+    localStorage.setItem('bj_uid', myId);
+    let myName = "Player";
+    let roomId = "";
+    let isHost = false;
+    let localGameState = {};
+
+    // DOM Elements
+    const els = {
+        login: document.getElementById('login-screen'),
+        table: document.getElementById('game-table'),
+        pList: document.getElementById('players-list'),
+        dCards: document.getElementById('dealer-cards'),
+        dScore: document.getElementById('dealer-score'),
+        status: document.getElementById('status-text'),
+        betCtrl: document.getElementById('bet-controls'),
+        actCtrl: document.getElementById('action-controls'),
+        rstCtrl: document.getElementById('reset-controls'),
+        dealBtn: document.getElementById('deal-btn')
+    };
+
+    // --- Entry Points ---
+    window.createRoom = async () => {
+        myName = document.getElementById('username').value || "Host";
+        roomId = Math.random().toString(36).substr(2, 4).toUpperCase();
+        isHost = true;
+        await joinGameInit();
+    };
+
+    window.joinRoom = async () => {
+        myName = document.getElementById('username').value || "Guest";
+        roomId = document.getElementById('room-code-input').value.toUpperCase();
+        isHost = false;
+        if(!roomId) return alert("部屋コードを入力してください");
+        await joinGameInit();
+    };
+
+    async function joinGameInit() {
+        els.login.classList.add('hidden');
+        els.table.classList.remove('hidden');
+        document.getElementById('room-id-disp').innerText = roomId;
+
+        // Register Player
+        const pRef = ref(db, `rooms/${roomId}/players/${myId}`);
+        set(pRef, { name: myName, chips: 1000, bet: 0, status: 'watching', hand: [] });
+        onDisconnect(pRef).remove();
+
+        // Listeners
+        setupListeners();
+    }
+
+    function setupListeners() {
+        // Sync Game State
+        onValue(ref(db, `rooms/${roomId}/state`), (snap) => {
+            const val = snap.val();
+            if(!val && isHost) {
+                // Init Game State
+                update(ref(db, `rooms/${roomId}/state`), { phase: 'betting', dealerHand: [] });
+            }
+            if(val) {
+                localGameState = val;
+                renderGame(val);
+            }
+        });
+
+        // Sync Players
+        onValue(ref(db, `rooms/${roomId}/players`), (snap) => {
+            const players = snap.val() || {};
+            renderPlayers(players);
+            checkGameLogic(players);
+        });
+    }
+
+    // --- Core Game Logic (Host Runs This) ---
+    function checkGameLogic(players) {
+        if(!isHost || !localGameState.phase) return;
+
+        const pKeys = Object.keys(players);
+        const activePlayers = pKeys.filter(k => players[k].status !== 'watching');
+
+        // 1. If phase is 'playing' and everyone finished (stand or bust), Dealer plays
+        if(localGameState.phase === 'playing') {
+            const allDone = activePlayers.every(k => ['stand','bust','blackjack'].includes(players[k].status));
+            if(allDone && activePlayers.length > 0) {
+                runDealerTurn(localGameState.dealerHand, players);
+            }
+        }
+    }
+
+    // --- Actions ---
+    window.placeBet = (amt) => {
+        if(localGameState.phase !== 'betting') return;
+        // Update my bet
+        update(ref(db, `rooms/${roomId}/players/${myId}`), { 
+            bet: amt, status: 'ready' 
+        });
+    };
+
+    window.startGame = () => { // Host Only
+        if(!isHost) return;
+        
+        // Create Deck
+        const suits = ['♠','♥','♦','♣'];
+        const values = ['2','3','4','5','6','7','8','9','10','J','Q','K','A'];
+        let deck = [];
+        for(let s of suits) for(let v of values) deck.push({s, v});
+        deck.sort(() => Math.random() - 0.5); // Shuffle
+
+        // Deal Cards
+        const updates = {};
+        updates[`rooms/${roomId}/state/phase`] = 'playing';
+        updates[`rooms/${roomId}/state/deck`] = deck.slice(100); // simplify storage
+
+        // Deal Dealer
+        const dHand = [deck.pop(), deck.pop()];
+        updates[`rooms/${roomId}/state/dealerHand`] = dHand;
+
+        // Deal Players (read from DB currently unfortunately slow, so using snapshot would be better, but assuming sync)
+        getDatabase(app); // Re-ref not needed but for clarity
+        onValue(ref(db, `rooms/${roomId}/players`), (snap) => {
+            const players = snap.val();
+            Object.keys(players).forEach(pid => {
+                if(players[pid].bet > 0) {
+                    const h = [deck.pop(), deck.pop()];
+                    updates[`rooms/${roomId}/players/${pid}/hand`] = h;
+                    updates[`rooms/${roomId}/players/${pid}/status`] = 'playing';
+                    updates[`rooms/${roomId}/players/${pid}/chips`] = players[pid].chips - players[pid].bet;
+                    
+                    // Check Natural Blackjack
+                    if(calcScore(h) === 21) {
+                         updates[`rooms/${roomId}/players/${pid}/status`] = 'blackjack';
+                    }
+                }
+            });
+            update(ref(db), updates);
+        }, {onlyOnce: true});
+    };
+
+    window.playerAction = (act) => {
+        onValue(ref(db, `rooms/${roomId}/state/deck`), (snap) => {
+             // simplified: actually host should deal, but for speed let client draw random card
+             // In real production, Host should api request. Here we simulate.
+             // We need a shared deck pointer. To keep it simple, we generate a random card if deck is empty/complex
+             
+             if(act === 'stand') {
+                 update(ref(db, `rooms/${roomId}/players/${myId}`), { status: 'stand' });
+             } else if(act === 'hit') {
+                 // Draw a random card for simplicity in this client-side demo
+                 const suits = ['♠','♥','♦','♣'];
+                 const values = ['2','3','4','5','6','7','8','9','10','J','Q','K','A'];
+                 const card = { s: suits[Math.floor(Math.random()*4)], v: values[Math.floor(Math.random()*13)] };
+                 
+                 // Get current hand
+                 onValue(ref(db, `rooms/${roomId}/players/${myId}/hand`), (hSnap) => {
+                     const hand = hSnap.val() || [];
+                     hand.push(card);
+                     let st = 'playing';
+                     if(calcScore(hand) > 21) st = 'bust';
+                     update(ref(db, `rooms/${roomId}/players/${myId}`), { hand: hand, status: st });
+                 }, {onlyOnce: true});
+             }
+        }, {onlyOnce:true});
+    };
+
+    function runDealerTurn(dHand, players) {
+        // Simple AI: Hit until 17
+        let score = calcScore(dHand);
+        // Simulate Card Drawing
+        const suits = ['♠','♥','♦','♣'];
+        const values = ['2','3','4','5','6','7','8','9','10','J','Q','K','A'];
+        
+        while(score < 17) {
+            dHand.push({ s: suits[Math.floor(Math.random()*4)], v: values[Math.floor(Math.random()*13)] });
+            score = calcScore(dHand);
+        }
+
+        const updates = {};
+        updates[`rooms/${roomId}/state/dealerHand`] = dHand;
+        updates[`rooms/${roomId}/state/phase`] = 'result';
+
+        // Payouts
+        Object.keys(players).forEach(pid => {
+            const p = players[pid];
+            if(p.status === 'watching') return;
+
+            let pScore = calcScore(p.hand);
+            let win = 0; // 0: lose, 1: push, 2: win, 2.5: bj
+
+            if(p.status === 'bust') win = 0;
+            else if(p.status === 'blackjack') win = 2.5;
+            else if(score > 21) win = 2; // Dealer Bust
+            else if(pScore > score) win = 2;
+            else if(pScore === score) win = 1;
+            
+            let payout = 0;
+            if(win === 1) payout = p.bet; // Push
+            if(win === 2) payout = p.bet * 2;
+            if(win === 2.5) payout = p.bet * 2.5;
+
+            updates[`rooms/${roomId}/players/${pid}/chips`] = p.chips + payout;
+            updates[`rooms/${roomId}/players/${pid}/lastResult`] = win;
+        });
+
+        update(ref(db), updates);
+    }
+
+    window.resetGame = () => {
+        update(ref(db, `rooms/${roomId}/state/phase`), 'betting');
+        // Reset players status
+        onValue(ref(db, `rooms/${roomId}/players`), (snap) => {
+             const ps = snap.val();
+             const up = {};
+             Object.keys(ps).forEach(k => {
+                 up[`rooms/${roomId}/players/${k}/status`] = 'watching'; // waiting for bet
+                 up[`rooms/${roomId}/players/${k}/bet`] = 0;
+                 up[`rooms/${roomId}/players/${k}/hand`] = [];
+                 up[`rooms/${roomId}/players/${k}/lastResult`] = null;
+             });
+             update(ref(db), up);
+        }, {onlyOnce:true});
+    };
+
+
+    // --- Rendering ---
+    function renderPlayers(players) {
+        els.pList.innerHTML = "";
+        Object.keys(players).forEach(pid => {
+            const p = players[pid];
+            const div = document.createElement('div');
+            div.className = `seat ${pid === myId ? 'me' : ''}`;
+            if(p.status === 'playing') div.classList.add('active');
+            
+            let cardsHtml = "";
+            if(p.hand) {
+                p.hand.forEach(c => cardsHtml += makeCardHtml(c));
+            }
+
+            let resultBadge = "";
+            if(localGameState.phase === 'result' && p.status !== 'watching') {
+                if(p.lastResult === 2 || p.lastResult === 2.5) resultBadge = "<div class='result-badge win'>WIN!</div>";
+                else if(p.lastResult === 1) resultBadge = "<div class='result-badge' style='color:#fff'>PUSH</div>";
+                else resultBadge = "<div class='result-badge lose'>LOSE</div>";
+            }
+            if(p.status === 'bust') resultBadge = "<div class='result-badge bust'>BUST</div>";
+
+            div.innerHTML = `
+                ${resultBadge}
+                <div class="player-info">${p.name}</div>
+                <div class="hand">${cardsHtml}</div>
+                <div class="player-chips">$${p.chips} (Bet: ${p.bet})</div>
+                <div style="font-size:0.8em; color:#aaa">${p.status}</div>
+            `;
+            els.pList.appendChild(div);
+        });
+
+        // Update My Buttons
+        const me = players[myId];
+        els.betCtrl.classList.add('hidden');
+        els.actCtrl.classList.add('hidden');
+        els.rstCtrl.classList.add('hidden');
+        els.dealBtn.classList.add('hidden');
+
+        if(localGameState.phase === 'betting') {
+            els.status.innerText = "ベットしてください";
+            if(me.bet === 0) els.betCtrl.classList.remove('hidden');
+            else els.status.innerText = "他のプレイヤーを待っています...";
+            
+            if(isHost) els.dealBtn.classList.remove('hidden');
+        } 
+        else if(localGameState.phase === 'playing') {
+             if(me.status === 'playing') {
+                 els.status.innerText = "あなたのアクション";
+                 els.actCtrl.classList.remove('hidden');
+             } else {
+                 els.status.innerText = "他のプレイヤーのアクション中...";
+             }
+        }
+        else if(localGameState.phase === 'result') {
+            els.status.innerText = "結果発表！";
+            if(isHost) els.rstCtrl.classList.remove('hidden');
+        }
+    }
+
+    function renderGame(state) {
+        // Dealer
+        const dHand = state.dealerHand || [];
+        let dHtml = "";
+        let dScore = 0;
+        
+        if(state.phase === 'playing') {
+            // Hide second card
+            if(dHand.length > 0) dHtml += makeCardHtml(dHand[0]);
+            if(dHand.length > 1) dHtml += `<div class="card back"></div>`;
+        } else {
+            // Show all
+            dHand.forEach(c => dHtml += makeCardHtml(c));
+            dScore = calcScore(dHand);
+        }
+        els.dCards.innerHTML = dHtml;
+        els.dScore.innerText = state.phase === 'result' ? `Score: ${dScore}` : "";
+    }
+
+    function makeCardHtml(c) {
+        const isRed = (c.s === '♥' || c.s === '♦');
+        return `<div class="card ${isRed ? 'red' : ''}">${c.s}<br>${c.v}</div>`;
+    }
+
+    function calcScore(hand) {
+        if(!hand) return 0;
+        let score = 0;
+        let aces = 0;
+        hand.forEach(c => {
+            if(c.v === 'A') { aces++; score += 11; }
+            else if(['K','Q','J'].includes(c.v)) score += 10;
+            else score += parseInt(c.v);
+        });
+        while(score > 21 && aces > 0) { score -= 10; aces--; }
+        return score;
+    }
+
+</script>
+</body>
+</html>
